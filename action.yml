@@ -97,6 +97,7 @@ runs:
         MTL_STRICT: ${{ inputs.fail-on-warnings }}
         MTL_FAIL_UNDER: ${{ inputs.fail-under }}
       run: |
+        set +e  # GitHub runs composite bash steps with -e; exit codes are checked explicitly below
         set -uo pipefail
         fail() { echo "::error::$1"; exit 2; }
         [ -n "${MTL_PY:-}" ] || fail "mcp-tool-lint was not installed"
