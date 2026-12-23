@@ -36,7 +36,7 @@ inputs:
   version:
     description: 'Version of the mcp-tool-lint PyPI package to install.'
     required: false
-    default: '1.0.0'
+    default: '1.1.0'
 
 outputs:
   score:
