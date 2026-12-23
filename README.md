@@ -6,7 +6,7 @@
 
 A free, zero-config GitHub Action that lints your [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server's tool definitions in CI. It catches broken JSON Schema, prompt-injection text hidden in tool descriptions, missing safety annotations, and tool lists that waste tokens, and writes a SARIF report for GitHub Code Scanning.
 
-It installs [`mcp-tool-lint`](https://pypi.org/project/mcp-tool-lint/) from PyPI (pinned to `1.1.0` by default) into a private virtual environment and runs it. Nothing is downloaded with `curl | bash`, and the action needs no secrets or tokens.
+It installs [`mcp-tool-lint`](https://pypi.org/project/mcp-tool-lint/) from PyPI (pinned to `1.1.1` by default) into a private virtual environment and runs it. Nothing is downloaded with `curl | bash`, and the action needs no secrets or tokens.
 
 - Free browser version, no install: **<https://tidybytetools.com/tools/mcp-lint/>**
 - CLI on PyPI: **<https://pypi.org/project/mcp-tool-lint/>**
@@ -88,7 +88,7 @@ jobs:
 | `sarif-file` | `mcp-tool-lint.sarif` | Where to write the SARIF 2.1.0 report. Parent folders are created if needed. |
 | `fail-on-warnings` | `false` | Set to `true` to fail on warnings too (CLI `--strict`). Errors always fail. |
 | `fail-under` | *(empty)* | Optional minimum score from 0 to 100. The check fails if the score is below it (CLI `--fail-under`). |
-| `version` | `1.1.0` | Version of `mcp-tool-lint` to install from PyPI. |
+| `version` | `1.1.1` | Version of `mcp-tool-lint` to install from PyPI. |
 
 ## Outputs
 
