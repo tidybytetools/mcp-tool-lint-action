@@ -1,0 +1,147 @@
+name: 'MCP Tool Lint'
+author: 'Tidy Byte Tools'
+description: 'Lint MCP tool schemas for broken JSON Schema, prompt injection, and token bloat — with SARIF output for GitHub Code Scanning.'
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  path:
+    description: 'Path to a JSON file with MCP tool definitions (a tools/list response, {"tools": [...]}, or a tools array).'
+    required: true
+  budget:
+    description: 'Token budget for all tools together (passed to --token-budget). Going over it is a warning.'
+    required: false
+    default: '4000'
+  tool-budget:
+    description: 'Token budget for a single tool (passed to --tool-token-budget).'
+    required: false
+    default: '600'
+  format:
+    description: 'Format printed to the job log: text, json, or sarif. A SARIF file is always written regardless of this setting.'
+    required: false
+    default: 'text'
+  sarif-file:
+    description: 'Where to write the SARIF 2.1.0 report (for github/codeql-action/upload-sarif).'
+    required: false
+    default: 'mcp-tool-lint.sarif'
+  fail-on-warnings:
+    description: 'If "true", warnings fail the check too (same as --strict). Errors always fail the check.'
+    required: false
+    default: 'false'
+  fail-under:
+    description: 'Optional minimum score (0-100). The check fails if the score is below it (same as --fail-under).'
+    required: false
+    default: ''
+  version:
+    description: 'Version of the mcp-tool-lint PyPI package to install.'
+    required: false
+    default: '1.0.0'
+
+outputs:
+  score:
+    description: 'Lint score from 0 to 100.'
+    value: ${{ steps.lint.outputs.score }}
+  errors:
+    description: 'Number of errors found.'
+    value: ${{ steps.lint.outputs.errors }}
+  warnings:
+    description: 'Number of warnings found.'
+    value: ${{ steps.lint.outputs.warnings }}
+  tokens:
+    description: 'Estimated tokens used by all tool definitions together.'
+    value: ${{ steps.lint.outputs.tokens }}
+  sarif-file:
+    description: 'Path to the SARIF report that was written.'
+    value: ${{ steps.lint.outputs.sarif-file }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install mcp-tool-lint from PyPI
+      shell: bash
+      env:
+        MTL_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        if ! [[ "$MTL_VERSION" =~ ^[0-9]+(\.[0-9]+)*([A-Za-z0-9.+-]*)$ ]]; then
+          echo "::error::Invalid 'version' input: expected a PyPI version like 1.0.0"
+          exit 2
+        fi
+        PY=""
+        for c in python3 python; do
+          if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+            PY="$c"; break
+          fi
+        done
+        if [ -z "$PY" ]; then
+          echo "::error::mcp-tool-lint-action needs Python 3.10 or newer on the runner. Add actions/setup-python before this step."
+          exit 2
+        fi
+        VENV="${RUNNER_TEMP:-$(mktemp -d)}/mcp-tool-lint-venv"
+        "$PY" -m venv "$VENV"
+        if [ -x "$VENV/bin/python" ]; then VPY="$VENV/bin/python"; else VPY="$VENV/Scripts/python.exe"; fi
+        "$VPY" -m pip install --quiet --disable-pip-version-check "mcp-tool-lint==${MTL_VERSION}"
+        "$VPY" -m mcp_tool_lint --version
+        echo "MTL_PY=$VPY" >> "$GITHUB_ENV"
+
+    - name: Lint MCP tools
+      id: lint
+      shell: bash
+      env:
+        MTL_PATH: ${{ inputs.path }}
+        MTL_BUDGET: ${{ inputs.budget }}
+        MTL_TOOL_BUDGET: ${{ inputs.tool-budget }}
+        MTL_FORMAT: ${{ inputs.format }}
+        MTL_SARIF: ${{ inputs.sarif-file }}
+        MTL_STRICT: ${{ inputs.fail-on-warnings }}
+        MTL_FAIL_UNDER: ${{ inputs.fail-under }}
+      run: |
+        set -uo pipefail
+        fail() { echo "::error::$1"; exit 2; }
+        [ -n "${MTL_PY:-}" ] || fail "mcp-tool-lint was not installed"
+        [ -f "$MTL_PATH" ] || fail "Input 'path' does not point to a file: $MTL_PATH"
+        [[ "$MTL_BUDGET" =~ ^[0-9]+$ ]] || fail "Input 'budget' must be a whole number, got: $MTL_BUDGET"
+        [[ "$MTL_TOOL_BUDGET" =~ ^[0-9]+$ ]] || fail "Input 'tool-budget' must be a whole number, got: $MTL_TOOL_BUDGET"
+        case "$MTL_FORMAT" in text|json|sarif) ;; *) fail "Input 'format' must be text, json, or sarif, got: $MTL_FORMAT" ;; esac
+        case "$MTL_STRICT" in true|false) ;; *) fail "Input 'fail-on-warnings' must be true or false, got: $MTL_STRICT" ;; esac
+        if [ -n "$MTL_FAIL_UNDER" ] && ! [[ "$MTL_FAIL_UNDER" =~ ^[0-9]+$ ]]; then fail "Input 'fail-under' must be a whole number from 0 to 100, got: $MTL_FAIL_UNDER"; fi
+        [ -n "$MTL_SARIF" ] || fail "Input 'sarif-file' must not be empty"
+        SARIF_DIR="$(dirname "$MTL_SARIF")"
+        mkdir -p "$SARIF_DIR" || fail "Cannot create folder for 'sarif-file': $SARIF_DIR"
+
+        ARGS=("$MTL_PATH" --token-budget "$MTL_BUDGET" --tool-token-budget "$MTL_TOOL_BUDGET")
+        [ "$MTL_STRICT" = "true" ] && ARGS+=(--strict)
+        [ -n "$MTL_FAIL_UNDER" ] && ARGS+=(--fail-under "$MTL_FAIL_UNDER")
+
+        WORK="$(mktemp -d)"
+        # Machine-readable report for the outputs, SARIF for code scanning, and the requested format for the log.
+        "$MTL_PY" -m mcp_tool_lint "${ARGS[@]}" --format json > "$WORK/report.json" 2> "$WORK/report.err"
+        JSON_CODE=$?
+        "$MTL_PY" -m mcp_tool_lint "${ARGS[@]}" --format sarif > "$MTL_SARIF" 2> "$WORK/sarif.err"
+        SARIF_CODE=$?
+        if [ "$MTL_FORMAT" = "json" ]; then
+          cat "$WORK/report.json"; cat "$WORK/report.err" >&2; CODE=$JSON_CODE
+        elif [ "$MTL_FORMAT" = "sarif" ]; then
+          cat "$MTL_SARIF"; cat "$WORK/sarif.err" >&2; CODE=$SARIF_CODE
+        else
+          "$MTL_PY" -m mcp_tool_lint "${ARGS[@]}" --format text; CODE=$?
+        fi
+
+        if [ "$JSON_CODE" -ge 2 ] || [ ! -s "$WORK/report.json" ]; then
+          cat "$WORK/report.err" >&2
+          fail "mcp-tool-lint could not read $MTL_PATH (exit $JSON_CODE)"
+        fi
+
+        if [ "$SARIF_CODE" -ge 2 ] || [ ! -s "$MTL_SARIF" ]; then
+          cat "$WORK/sarif.err" >&2
+          fail "mcp-tool-lint could not write the SARIF report (exit $SARIF_CODE)"
+        fi
+        "$MTL_PY" "$GITHUB_ACTION_PATH/collect_outputs.py" "$WORK/report.json" "$MTL_SARIF" "$MTL_PATH" || fail "Could not collect mcp-tool-lint outputs"
+
+        if [ "$CODE" -ne 0 ]; then
+          if [ "$CODE" -eq 1 ]; then
+            echo "::error::mcp-tool-lint found problems in $MTL_PATH (see the log above and the SARIF report $MTL_SARIF)"
+          fi
+          exit "$CODE"
+        fi

@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Self-test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Good tools pass (exit 0)
+        id: good
+        uses: ./
+        with:
+          path: examples/good-tools.json
+          sarif-file: out/good.sarif
+
+      - name: Check good-tools outputs and SARIF
+        shell: bash
+        env:
+          SCORE: ${{ steps.good.outputs.score }}
+          ERRORS: ${{ steps.good.outputs.errors }}
+          WARNINGS: ${{ steps.good.outputs.warnings }}
+          TOKENS: ${{ steps.good.outputs.tokens }}
+          SARIF: ${{ steps.good.outputs.sarif-file }}
+        run: |
+          set -euo pipefail
+          echo "score=$SCORE errors=$ERRORS warnings=$WARNINGS tokens=$TOKENS sarif=$SARIF"
+          test "$SCORE" = "100"
+          test "$ERRORS" = "0"
+          test "$WARNINGS" = "0"
+          test "$TOKENS" -gt 0
+          test "$SARIF" = "out/good.sarif"
+          PY=python; command -v python >/dev/null 2>&1 || PY=python3
+          "$PY" -c "import json; d=json.load(open('out/good.sarif')); assert d['version']=='2.1.0' and d['runs'][0]['tool']['driver']['name']=='mcp-tool-lint'; print('good SARIF ok, results:', len(d['runs'][0]['results']))"
+
+      - name: Bad tools fail (non-zero exit)
+        id: bad
+        uses: ./
+        continue-on-error: true
+        with:
+          path: examples/bad-tools.json
+          format: sarif
+          sarif-file: out/bad.sarif
+
+      - name: Check bad-tools failure, outputs and SARIF
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.bad.outcome }}
+          SCORE: ${{ steps.bad.outputs.score }}
+          ERRORS: ${{ steps.bad.outputs.errors }}
+          WARNINGS: ${{ steps.bad.outputs.warnings }}
+          TOKENS: ${{ steps.bad.outputs.tokens }}
+          SARIF: ${{ steps.bad.outputs.sarif-file }}
+        run: |
+          set -euo pipefail
+          echo "outcome=$OUTCOME score=$SCORE errors=$ERRORS warnings=$WARNINGS tokens=$TOKENS sarif=$SARIF"
+          test "$OUTCOME" = "failure"
+          test "$ERRORS" -gt 0
+          test "$WARNINGS" -gt 0
+          test "$SCORE" -lt 100
+          test "$TOKENS" -gt 0
+          test "$SARIF" = "out/bad.sarif"
+          PY=python; command -v python >/dev/null 2>&1 || PY=python3
+          "$PY" -c "import json; d=json.load(open('out/bad.sarif')); assert d['version']=='2.1.0'; rs=d['runs'][0]['results']; assert any(r['level']=='error' for r in rs); rules=sorted({r['ruleId'] for r in rs}); assert 'MTL017' in rules, rules; print('bad SARIF ok, results:', len(rs), 'rules:', rules)"
+
+      - name: fail-on-warnings turns a budget warning into a failure
+        id: strict
+        uses: ./
+        continue-on-error: true
+        with:
+          path: examples/good-tools.json
+          budget: '100'
+          fail-on-warnings: 'true'
+          format: json
+          sarif-file: out/strict.sarif
+
+      - name: Budget warning alone does not fail without fail-on-warnings
+        id: budget
+        uses: ./
+        with:
+          path: examples/good-tools.json
+          budget: '100'
+          sarif-file: out/budget.sarif
+
+      - name: Check strict and budget behaviour
+        shell: bash
+        env:
+          STRICT_OUTCOME: ${{ steps.strict.outcome }}
+          STRICT_WARNINGS: ${{ steps.strict.outputs.warnings }}
+          BUDGET_WARNINGS: ${{ steps.budget.outputs.warnings }}
+        run: |
+          set -euo pipefail
+          echo "strict=$STRICT_OUTCOME strict_warnings=$STRICT_WARNINGS budget_warnings=$BUDGET_WARNINGS"
+          test "$STRICT_OUTCOME" = "failure"
+          test "$STRICT_WARNINGS" -ge 1
+          test "$BUDGET_WARNINGS" -ge 1
+          PY=python; command -v python >/dev/null 2>&1 || PY=python3
+          "$PY" -c "import json; d=json.load(open('out/strict.sarif')); assert d['version']=='2.1.0'; print('strict SARIF ok')"
+
+      - name: Missing input file fails cleanly
+        id: missing
+        uses: ./
+        continue-on-error: true
+        with:
+          path: examples/does-not-exist.json
+
+      - name: Check missing file failed
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.missing.outcome }}
+        run: |
+          echo "missing outcome=$OUTCOME"
+          test "$OUTCOME" = "failure"

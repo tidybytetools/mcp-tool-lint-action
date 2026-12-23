@@ -1,0 +1,3 @@
+out/
+*.sarif
+__pycache__/
