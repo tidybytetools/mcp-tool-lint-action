@@ -119,7 +119,7 @@ This repo ships two fixtures:
 - [`examples/good-tools.json`](examples/good-tools.json): clean tools, score 100, exit 0.
 - [`examples/bad-tools.json`](examples/bad-tools.json): duplicate and invalid names, a missing name, invalid schema types, prompt-injection text, and deep nesting. It exits 1.
 
-The [`CI workflow`](.github/workflows/ci.yml) runs `uses: ./` against both on Ubuntu, Windows, and macOS on every push.
+The [`CI workflow`](.github/workflows/ci.yml) runs `uses: ./` against both on Ubuntu and Windows on every push.
 
 ## Try it locally
 
